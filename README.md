@@ -1,6 +1,6 @@
 # Overload
 
-An arcade chain-reaction game in one HTML file. Tap or hold to fire glowing orbs into a field of pegs. Splitters spawn more orbs, bombs set off chain explosions, gold is worth a lot. Beat each round's score target, pick one of three upgrades, and keep going until it melts.
+An arcade chain-reaction game: one HTML page and one script, no dependencies. Tap or hold to fire glowing orbs into a field of pegs. Splitters spawn more orbs, bombs set off chain explosions, gold is worth a lot. Beat each round's score target, pick one of three upgrades, and keep going until it melts.
 
 ## Play
 
