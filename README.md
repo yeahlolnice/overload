@@ -35,4 +35,28 @@ bash deploy/deploy.sh
 
 It copies the four site files over SSH, installs `deploy/nginx.conf` as the site config, reloads nginx and checks that the site answers. The game script lives in `game.js` rather than inline, so the CSP can forbid inline scripts.
 
-`analytics.js` loads the shared yeahlolnice GTM container (GTM-W5SZSFFV). Add Overload's own container id to its list if it gets one.
+## Analytics events
+
+`game.js` pushes these events to the dataLayer. Each push sets every key below, unused ones as `undefined`, so values never carry over from an earlier event.
+
+| Event | Parameters |
+|---|---|
+| `game_start` | none |
+| `round_complete` | `round`, `score` (round score), `target`, `board_clears`, `peak_combo` (this round) |
+| `upgrade_pick` | `round`, `upgrade_id`, `upgrade_level` |
+| `game_over` | `round`, `score` (total), `target`, `board_clears` (last round), `peak_combo` (whole game), `new_best`, `duration_sec` |
+| `game_quit` | `round`, `score`, `peak_combo`, `duration_sec` |
+| `combo_milestone` | `combo` (25, 50, 100, 200, 400, 800; each only the first time it is reached in a game), `round` |
+| `setting_change` | `setting` (`sound` or `calm_mode`), `setting_value` (`on` or `off`) |
+
+`deploy/gtm-stim-max-events.json` is a GTM container import that sends them to GA4. In GTM go to Admin → Import container, choose that file, pick a workspace and **Merge** (rename conflicting). After importing, open the `const - GA4 measurement ID` variable and set it to the Stim-Max GA4 web stream ID, then preview and publish. It adds:
+
+- **Google tag - Stim-Max GA4** on all pages
+- **GA4 - Stim-Max game events**, which sends the event name plus all parameters, fired by the **CE - Stim-Max game events** trigger
+- a data layer variable for each parameter, and the measurement ID constant
+
+To report on the parameters in GA4, register them under Admin → Custom definitions. Make `upgrade_id`, `setting`, `setting_value` and `new_best` event-scoped custom dimensions, and `round`, `score`, `target`, `board_clears`, `peak_combo`, `upgrade_level`, `duration_sec` and `combo` custom metrics.
+
+Running `__ov.sim()` in the console of the live site also sends these events, so use it on a local copy.
+
+`analytics.js` loads Stim-Max's own GTM container (GTM-WNJMNCJV) and then the shared yeahlolnice container (GTM-W5SZSFFV); both read the same dataLayer.

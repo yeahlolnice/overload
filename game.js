@@ -79,6 +79,11 @@ const cmult=()=>1+Math.sqrt(S.combo)*.25*U.comboK;
 const mult=()=>cmult()*U.greed*S.bm*rscale();
 const scoring=()=>S.mode==='play'||S.mode==='drain';
 
+// Analytics: pushes go to the dataLayer that GTM reads (analytics.js). Every push names all
+// keys, so a value from an earlier event never leaks into a later one.
+const TK=['round','score','target','board_clears','peak_combo','upgrade_id','upgrade_level','new_best','duration_sec','combo','setting','setting_value'];
+function track(event,p={}){try{const o={event};for(const n of TK)o[n]=p[n];(window.dataLayer=window.dataLayer||[]).push(o)}catch(e){}}
+
 // ---------- board ----------
 function layout(){
   const pts=[],L=Math.random()*4|0;
@@ -139,9 +144,10 @@ function score(v,x,y,show=true){
 const MILES=[[25,'NICE'],[50,'SICK'],[100,'UNREAL'],[200,'OVERLOAD'],[400,'MELTDOWN'],[800,'GOD MODE']];
 function addCombo(){
   S.combo++;S.comboT=U.comboTime;S.cbump=1;S.pulse=Math.min(1,S.pulse+.12);
-  if(S.combo>S.peak&&scoring())S.peak=S.combo;
+  if(scoring()){if(S.combo>S.peak)S.peak=S.combo;if(S.combo>S.rpeak)S.rpeak=S.combo}
   if(scoring())for(const[n,t]of MILES)if(S.combo===n||(n===800&&S.combo>800&&S.combo%500===0)){
     text(n===800&&S.combo>800?S.combo+'!!':t,W/2,520,50,`hsl(${S.hue} 95% 65%)`,1.2,-20);
+    if(S.combo<=800&&S.combo>S.mile){S.mile=S.combo;track('combo_milestone',{combo:S.combo,round:S.round})}
     S.freeze=Math.max(S.freeze,.06);shake(.35);sChord([0,7,12,19],.04,'square',.06);buzz(25);burst(W/2,520,'#ffd23f',40,420,.8,4);
   }
   if(U.nova&&S.combo%25===0)nova();
@@ -185,7 +191,7 @@ function boardClear(){
   text('board ×'+S.bm.toFixed(2)+'   +'+fmt(bonus),W/2,432,20,'#e9fffb',1.3,-10);
   S.freeze=.14;S.flash=cfg.calm?.12:.55;shake(.6);sChord([0,4,7,12,16,19,24],.05,'triangle',.13);buzz([40,30,60]);
   for(let i=0;i<6;i++)burst(Math.random()*W,200+Math.random()*450,PC[i%4],28,420,1,4);
-  S.clearT=.5;pend.length=0;
+  S.clearT=.5;pend.length=0;S.clears++;
 }
 function fire(tx,ty){
   let a=Math.atan2(ty-LY,tx-LX);
@@ -375,10 +381,11 @@ let offer=[];
 function show(id){for(const o of['title','up','over','paused'])$(o).hidden=o!==id;$('pause').hidden=!(S.mode==='play'||S.mode==='drain')}
 function clearField(){orbs=[];pend=[];parts=[];rings=[];texts=[]}
 function newGame(){
-  ainit();U={...BASE};lv={};S.round=1;S.score=0;S.disp=0;S.peak=0;startRound();
+  ainit();U={...BASE};lv={};S.round=1;S.score=0;S.disp=0;S.peak=0;S.mile=0;S.t0=Date.now();startRound();
+  track('game_start');
 }
 function startRound(){
-  clearField();S.rs=0;S.hit=false;S.bm=1;S.combo=0;S.tmax=30+U.time;S.time=S.tmax;S.cool=.25;S.clearT=0;S.target=target(S.round);
+  clearField();S.rs=0;S.clears=0;S.rpeak=0;S.hit=false;S.bm=1;S.combo=0;S.tmax=30+U.time;S.time=S.tmax;S.cool=.25;S.clearT=0;S.target=target(S.round);
   S.mode='play';newBoard();show(null);
   text('ROUND '+S.round,W/2,300,46,'#e9fffb',1.4,-8);text('target '+fmt(S.target),W/2,346,22,'#ffd23f',1.4,-8);
 }
@@ -386,6 +393,7 @@ function endRound(){
   S.down=false;S.key=false;
   if(S.rs>=S.target){
     S.mode='upgrade';
+    track('round_complete',{round:S.round,score:Math.round(S.rs),target:S.target,board_clears:S.clears,peak_combo:S.rpeak});
     const pool=UP.filter(u=>(lv[u.id]||0)<u.max).sort(()=>Math.random()-.5);offer=pool.slice(0,3);
     $('upTitle').textContent='Round '+S.round+' cleared';
     $('upSub').textContent=fmt(S.rs)+' scored, target was '+fmt(S.target)+'. Pick one.';
@@ -396,11 +404,12 @@ function endRound(){
 }
 function pick(i){
   const u=offer[i];if(!u||S.mode!=='upgrade')return;
-  u.f();lv[u.id]=(lv[u.id]||0)+1;sChord([7,12,19],.05,'sine',.12);S.round++;startRound();
+  u.f();lv[u.id]=(lv[u.id]||0)+1;track('upgrade_pick',{round:S.round,upgrade_id:u.id,upgrade_level:lv[u.id]});sChord([7,12,19],.05,'sine',.12);S.round++;startRound();
 }
 function gameOver(){
   S.mode='over';
   const nb=S.score>best.score;
+  track('game_over',{round:S.round,score:Math.round(S.score),target:S.target,board_clears:S.clears,peak_combo:S.peak,new_best:nb&&S.score>0,duration_sec:Math.round((Date.now()-S.t0)/1000)});
   best={score:Math.max(best.score,S.score),round:Math.max(best.round,S.round),combo:Math.max(best.combo||0,S.peak)};store.set('overload.best',best);
   $('overSub').textContent=nb&&S.score>0?'New best score!':'Fell short of the round '+S.round+' target by '+fmt(S.target-S.rs)+'.';
   $('overSub').className=nb&&S.score>0?'new':'';
@@ -435,10 +444,10 @@ addEventListener('keydown',e=>{
 addEventListener('keyup',e=>{if(e.code==='Space')S.key=false});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
 $('play').onclick=newGame;$('again').onclick=newGame;$('toTitle').onclick=toTitle;
-$('pause').onclick=pause;$('resume').onclick=resume;$('quit').onclick=toTitle;
+$('pause').onclick=pause;$('resume').onclick=resume;$('quit').onclick=()=>{track('game_quit',{round:S.round,score:Math.round(S.score),peak_combo:S.peak,duration_sec:Math.round((Date.now()-S.t0)/1000)});toTitle()};
 $('cards').onclick=e=>{const b=e.target.closest('button');if(b)pick(+b.dataset.i)};
-for(const id of['tSound','pSound'])$(id).onclick=()=>{cfg.sound=!cfg.sound;ainit();syncToggles()};
-for(const id of['tCalm','pCalm'])$(id).onclick=()=>{cfg.calm=!cfg.calm;syncToggles()};
+for(const id of['tSound','pSound'])$(id).onclick=()=>{cfg.sound=!cfg.sound;ainit();syncToggles();track('setting_change',{setting:'sound',setting_value:cfg.sound?'on':'off'})};
+for(const id of['tCalm','pCalm'])$(id).onclick=()=>{cfg.calm=!cfg.calm;syncToggles();track('setting_change',{setting:'calm_mode',setting_value:cfg.calm?'on':'off'})};
 
 // glow on the housing follows the combo
 let gt=0;

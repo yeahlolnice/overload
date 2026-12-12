@@ -1,8 +1,7 @@
 // Google Tag Manager, loaded from this file so the CSP needs no inline script.
-// Loads the shared yeahlolnice.com container so the roll-up GA4 property sees this site too.
-// To give Overload its own container, add its GTM id before the shared one.
+// Stim-Max's own container first, then the shared yeahlolnice.com container, so the roll-up GA4 property sees this site too.
 (function () {
-  var ids = ['GTM-W5SZSFFV'];
+  var ids = ['GTM-WNJMNCJV', 'GTM-W5SZSFFV'];
   var dataLayer = (window.dataLayer = window.dataLayer || []);
   dataLayer.push({ 'gtm.start': Date.now(), event: 'gtm.js' });
   ids.forEach(function (id) {
