@@ -22,39 +22,50 @@ const cfg=Object.assign({sound:true,calm:matchMedia('(prefers-reduced-motion: re
 let best=store.get('overload.best',{score:0,round:0,combo:0});
 
 // ---------- audio ----------
-let AC=null,master=null,noise=null,budget=0,lastBoom=0;
+// Every sound is rendered once into an AudioBuffer and cached, then played with a single
+// AudioBufferSourceNode wired straight to the master gain. Building oscillator + gain nodes per
+// pop (hundreds a second late in a run) made phone browsers crash and reload the tab.
+// `budget` is a token bucket: at most ~40 pop/tick/bucket sounds a second, bursts of 4.
+let AC=null,master=null,budget=0,lastBoom=0;
+const BUF=new Map();
 function ainit(){
   if(AC){if(AC.state==='suspended')AC.resume();return}
   try{AC=new(window.AudioContext||window.webkitAudioContext)()}catch(e){return}
   const comp=AC.createDynamicsCompressor();comp.threshold.value=-20;comp.ratio.value=8;
   master=AC.createGain();master.gain.value=cfg.sound?.5:0;master.connect(comp);comp.connect(AC.destination);
-  noise=AC.createBuffer(1,AC.sampleRate*.5|0,AC.sampleRate);const d=noise.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
 }
-const mute=()=>!AC||!cfg.sound||S.mode==='title'||S.mode==='over';
-function tone(f,t0,dur,type,vol,f2){
-  const o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.setValueAtTime(f,t0);
-  if(f2)o.frequency.exponentialRampToValueAtTime(f2,t0+dur);
-  g.gain.setValueAtTime(.0001,t0);g.gain.exponentialRampToValueAtTime(vol,t0+.006);g.gain.exponentialRampToValueAtTime(.0001,t0+dur);
-  o.connect(g);g.connect(master);o.start(t0);o.stop(t0+dur+.03);
+const mute=()=>!AC||!cfg.sound||S.mode==='title'||S.mode==='over'||AC.state!=='running';
+const WAVE={sine:p=>Math.sin(6.283185*p),triangle:p=>1-4*Math.abs(p%1-.5),square:p=>p%1<.5?1:-1,sawtooth:p=>2*(p%1)-1};
+function buf(key,dur,fill){
+  let b=BUF.get(key);if(b)return b;
+  const sr=AC.sampleRate,n=Math.ceil(sr*dur);b=AC.createBuffer(1,n,sr);fill(b.getChannelData(0),sr,n);BUF.set(key,b);return b;
 }
+// adds a tone into d: attack 6ms, then an exponential fall to silence over dur, optional pitch glide to f2
+function addTone(d,sr,f,dur,type,vol,f2){
+  const w=WAVE[type],n=Math.min(d.length,Math.ceil(sr*dur)),k=Math.log(1e-4/vol);let ph=0;
+  for(let i=0;i<n;i++){const t=i/sr;ph+=(f2?f*(f2/f)**(t/dur):f)/sr;d[i]+=w(ph)*vol*Math.exp(k*t/dur)*Math.min(1,t/.006)}
+}
+function play(b,delay=0){const s=AC.createBufferSource();s.buffer=b;s.connect(master);s.start(AC.currentTime+delay)}
+function tone(f,delay,dur,type,vol,f2){play(buf(`t|${type}|${f.toFixed(1)}|${dur}|${vol}|${f2||0}`,dur+.01,(d,sr)=>addTone(d,sr,f,dur,type,vol,f2)),delay)}
 const PENTA=[0,2,4,7,9];
 function sPop(c){
-  if(mute()||budget<=0)return;budget--;
-  const s=c<20?c:15+c%5,semi=PENTA[s%5]+12*Math.floor(s/5),f=220*2**(semi/12),t=AC.currentTime;
-  tone(f,t,.1,'triangle',.16);tone(f*2,t,.05,'sine',.05);
+  if(mute()||budget<1)return;budget--;
+  const s=c<20?c:15+c%5;
+  play(buf('pop'+s,.11,(d,sr)=>{const f=220*2**((PENTA[s%5]+12*Math.floor(s/5))/12);addTone(d,sr,f,.1,'triangle',.16);addTone(d,sr,f*2,.05,'sine',.05)}));
 }
-function sTick(){if(mute()||budget<=0)return;budget--;tone(1500,AC.currentTime,.03,'square',.025)}
-function sBucket(m){if(mute()||budget<=0)return;budget--;tone(m>=5?990:m>=2?660:440,AC.currentTime,.07,'sine',.07)}
-function sLaunch(){if(mute())return;tone(560,AC.currentTime,.09,'square',.045,170)}
+function sTick(){if(mute()||budget<1)return;budget--;tone(1500,0,.03,'square',.025)}
+function sBucket(m){if(mute()||budget<1)return;budget--;tone(m>=5?990:m>=2?660:440,0,.07,'sine',.07)}
+function sLaunch(){if(mute())return;tone(560,0,.09,'square',.045,170)}
 function sBoom(big){
-  if(mute())return;const t=AC.currentTime;if(t-lastBoom<.05)return;lastBoom=t;
-  const n=AC.createBufferSource(),f=AC.createBiquadFilter(),g=AC.createGain();n.buffer=noise;f.type='lowpass';
-  f.frequency.setValueAtTime(big?2600:1700,t);f.frequency.exponentialRampToValueAtTime(70,t+.38);
-  g.gain.setValueAtTime(big?.5:.3,t);g.gain.exponentialRampToValueAtTime(.001,t+.42);
-  n.connect(f);f.connect(g);g.connect(master);n.start(t);n.stop(t+.45);
-  tone(120,t,.28,'sine',big?.5:.32,36);
+  if(mute())return;const t=AC.currentTime;if(t-lastBoom<.06)return;lastBoom=t;
+  play(buf('boom'+big,.45,(d,sr,n)=>{
+    // noise through a one-pole low-pass whose cutoff falls from 2600/1700 Hz to 70 Hz, plus a falling sine thump
+    const f0=big?2600:1700,v=big?.5:.3;let y=0;
+    for(let i=0;i<n;i++){const t=i/sr,fc=f0*(70/f0)**Math.min(1,t/.38),a=1-Math.exp(-6.283185*fc/sr);y+=a*(Math.random()*2-1-y);d[i]=y*v*Math.exp(Math.log(.002)*t/.42)*1.6}
+    addTone(d,sr,120,.28,'sine',big?.5:.32,36);
+  }));
 }
-function sChord(notes,gap,type='triangle',vol=.13){if(mute())return;const t=AC.currentTime;notes.forEach((s,i)=>tone(220*2**(s/12),t+i*gap,.4,type,vol))}
+function sChord(notes,gap,type='triangle',vol=.13){if(mute())return;notes.forEach((s,i)=>tone(220*2**(s/12),i*gap,.4,type,vol))}
 let lastBuzz=0;
 function buzz(p){if(cfg.calm||!scoring()||(navigator.userActivation&&!navigator.userActivation.hasBeenActive))return;const n=performance.now();if(n-lastBuzz<110)return;lastBuzz=n;try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}}
 
@@ -231,7 +242,7 @@ function step(o,h){
 
 // ---------- update ----------
 function update(dt){
-  budget=3;
+  budget=Math.min(4,budget+dt*40);
   S.flash=Math.max(0,S.flash-dt*2.5);
   if(S.freeze>0){S.freeze-=dt;return}
   S.shake=Math.max(0,S.shake-dt*1.7);S.pulse=Math.max(0,S.pulse-dt*2);S.cbump=Math.max(0,S.cbump-dt*6);S.recoil=Math.max(0,S.recoil-dt*6);
@@ -282,7 +293,7 @@ function render(){
   if(S.combo>1&&S.mode!=='title'){
     ctx.textAlign='center';ctx.textBaseline='middle';
     ctx.fillStyle=`hsla(${S.hue},95%,62%,${Math.min(.3,.12+S.combo/1500)})`;
-    ctx.font=`900 ${130+S.cbump*26}px Rubik,sans-serif`;ctx.fillText(S.combo,W/2,425);
+    ctx.font=`900 ${Math.round(130+S.cbump*26)}px Rubik,sans-serif`;ctx.fillText(S.combo,W/2,425);
     ctx.font='900 30px Rubik,sans-serif';ctx.fillText('×'+cmult().toFixed(1),W/2,510);
   }
   // buckets
@@ -290,7 +301,7 @@ function render(){
   for(let b=0;b<5;b++){
     const hot=BM[b]===5;
     ctx.fillStyle=hot?`rgba(255,210,63,${.1+bfl[b]*.35})`:`rgba(94,230,214,${.06+bfl[b]*.3})`;ctx.fillRect(b*BW+3,BUCKY,BW-6,H-BUCKY);
-    ctx.fillStyle=hot?'#ffd23f':'#5ee6d6';ctx.font=`900 ${17+bfl[b]*6}px Rubik,sans-serif`;ctx.fillText('×'+fmt(BM[b]*U.bucket),b*BW+BW/2,BUCKY+28);
+    ctx.fillStyle=hot?'#ffd23f':'#5ee6d6';ctx.font=`900 ${Math.round(17+bfl[b]*6)}px Rubik,sans-serif`;ctx.fillText('×'+fmt(BM[b]*U.bucket),b*BW+BW/2,BUCKY+28);
   }
   ctx.fillStyle='#0f5a63';for(const dx of DIV){ctx.fillRect(dx-2,BUCKY,4,H-BUCKY);ctx.beginPath();ctx.arc(dx,BUCKY,4,0,7);ctx.fill()}
   // pegs
@@ -331,8 +342,8 @@ function render(){
   ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';
   for(const t of texts){
     const p=1-t.l/t.m,sc=1+.5*Math.max(0,1-p*7);
-    let fs=t.s*sc;ctx.globalAlpha=Math.min(1,t.l/.25);ctx.font=`900 ${fs}px Rubik,sans-serif`;
-    if(t.big){const mw=ctx.measureText(t.t).width;if(mw>W-30){fs*=(W-30)/mw;ctx.font=`900 ${fs}px Rubik,sans-serif`}}
+    let fs=Math.round(t.s*sc);ctx.globalAlpha=Math.min(1,t.l/.25);ctx.font=`900 ${fs}px Rubik,sans-serif`;
+    if(t.big){const mw=ctx.measureText(t.t).width;if(mw>W-30){fs=Math.floor(fs*(W-30)/mw);ctx.font=`900 ${fs}px Rubik,sans-serif`}}
     if(t.big){ctx.strokeStyle='#031a20';ctx.lineWidth=6;ctx.strokeText(t.t,t.x,t.y)}
     ctx.fillStyle=t.c;ctx.fillText(t.t,t.x,t.y);
   }
@@ -414,7 +425,7 @@ function gameOver(){
   $('overSub').textContent=nb&&S.score>0?'New best score!':'Fell short of the round '+S.round+' target by '+fmt(S.target-S.rs)+'.';
   $('overSub').className=nb&&S.score>0?'new':'';
   $('overScore').textContent=fmt(S.score);$('stRound').textContent=S.round;$('stCombo').textContent=S.peak;$('stBest').textContent=fmt(best.score);
-  if(AC&&cfg.sound)sChord([12,7,3,0],.12,'sawtooth',.06);
+  if(AC&&cfg.sound&&AC.state==='running')[12,7,3,0].forEach((s,i)=>tone(220*2**(s/12),i*.12,.4,'sawtooth',.06));
   show('over');setTimeout(()=>$('again').focus({preventScroll:true}),50);
 }
 function toTitle(){S.mode='title';U={...BASE,shot:3,splitN:3};clearField();S.combo=0;newBoard();showBest();show('title')}
