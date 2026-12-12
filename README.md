@@ -4,7 +4,7 @@ An arcade chain-reaction game in one HTML file. Tap or hold to fire glowing orbs
 
 ## Play
 
-Open `index.html` in a browser. It has no build step and no dependencies; the Rubik font loads from Google Fonts and falls back to the system font without network.
+Serve this folder with any static file server and open it (opening `index.html` straight from disk also works). It has no build step and no dependencies; the Rubik font loads from Google Fonts and falls back to the system font without network.
 
 - Tap or hold on the board to fire (Space also fires)
 - P or Esc pauses
@@ -27,4 +27,12 @@ From the browser console, `__ov.sim(45)` plays 45 seconds of the current round i
 
 ## Deploying
 
-The site is static. To host it on the Pi like Lingo Loco, serve this folder with nginx and point a Cloudflare tunnel hostname at it. Analytics (the shared yeahlolnice GTM container) is not wired in yet.
+The site is static and runs on the Pi as an nginx site on **localhost:8084** (`/var/www/overload.yeahlolnice.com`), reached through the Cloudflare tunnel. To deploy or update, run this from the repo folder in Git Bash:
+
+```bash
+bash deploy/deploy.sh
+```
+
+It copies the four site files over SSH, installs `deploy/nginx.conf` as the site config, reloads nginx and checks that the site answers. The game script lives in `game.js` rather than inline, so the CSP can forbid inline scripts.
+
+`analytics.js` loads the shared yeahlolnice GTM container (GTM-W5SZSFFV). Add Overload's own container id to its list if it gets one.
