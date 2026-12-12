@@ -27,7 +27,7 @@ From the browser console, `__ov.sim(45)` plays 45 seconds of the current round i
 
 ## Deploying
 
-The site is static and runs on the Pi as an nginx site on **localhost:8084** (`/var/www/overload.yeahlolnice.com`), reached through the Cloudflare tunnel. To deploy or update, run this from the repo folder in Git Bash:
+The site is static and runs on the Pi as an nginx site on **localhost:8084** (`/var/www/overload.yeahlolnice.com`), reached through the Cloudflare tunnel at https://stim-max.yeahlolnice.com/. To deploy or update, run this from the repo folder in Git Bash:
 
 ```bash
 bash deploy/deploy.sh
